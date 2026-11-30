@@ -1,0 +1,29 @@
+appId: com.winailens.desktop
+productName: 智析Win11
+copyright: Copyright © 2026 WinAI Lens
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+extraMetadata:
+  main: electron/main.cjs
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: "${productName}-Setup-${version}.${ext}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 智析Win11
+  uninstallDisplayName: 智析Win11
+  deleteAppDataOnUninstall: true
+  include: build/installer.nsh
+  language: "2052"

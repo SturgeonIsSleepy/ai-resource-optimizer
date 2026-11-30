@@ -1,0 +1,36 @@
+name: Build Windows 11 EXE Installer
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-win11-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Install Electron packager
+        run: npm install --no-save electron electron-builder
+
+      - name: Package Windows 11 NSIS Installer (with One-Click Uninstaller)
+        run: npx electron-builder --win nsis --x64 --config electron-builder.yml
+
+      - name: Upload Windows 11 Installer EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinAI-Lens-Win11-Installer-x64
+          path: release/*.exe

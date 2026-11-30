@@ -1,0 +1,6 @@
+{
+  "name": "智析 Win11 — Windows 11 AI 资源占用分析与管理工具",
+  "description": "面向 Windows 11 的本机 AI 资源占用检测、多维可视化分析报告、系统资源配置优化与快速管理工具。",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
