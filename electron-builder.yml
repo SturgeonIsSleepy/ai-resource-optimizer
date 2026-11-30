@@ -1,6 +1,7 @@
 appId: com.winailens.desktop
 productName: 智析Win11
 copyright: Copyright © 2026 WinAI Lens
+npmRebuild: false
 directories:
   output: release
   buildResources: build
@@ -8,9 +9,11 @@ files:
   - dist/**/*
   - electron/**/*
   - package.json
+  - "!node_modules/**"
 extraMetadata:
   main: electron/main.cjs
 win:
+  forceCodeSigning: false
   target:
     - target: nsis
       arch:
@@ -19,8 +22,7 @@ win:
 nsis:
   oneClick: true
   perMachine: false
-  allowElevation: true
-  allowToChangeInstallationDirectory: false
+  unicode: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 智析Win11
