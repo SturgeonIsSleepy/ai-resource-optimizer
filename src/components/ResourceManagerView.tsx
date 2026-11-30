@@ -31,6 +31,8 @@ interface ResourceManagerViewProps {
 
 const CATEGORY_TABS: { id: ResourceCategory | 'all'; label: string }[] = [
   { id: 'all', label: '全部资源' },
+  { id: 'harnesses', label: '多 Harness' },
+  { id: 'ai_projects', label: 'AI 项目目录' },
   { id: 'models', label: '模型权重' },
   { id: 'processes', label: '运行进程' },
   { id: 'dev_cache', label: '开发缓存' },
@@ -64,6 +66,14 @@ export const ResourceManagerView: React.FC<ResourceManagerViewProps> = ({
     () => filterAndSortResources(resources, filter),
     [resources, filter]
   );
+
+  const availableHarnesses = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of resources) {
+      if (r.harnessName) set.add(r.harnessName);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }, [resources]);
 
   const appliedMap = useMemo(() => {
     const map = new Map<string, AppliedAction[]>();
@@ -159,7 +169,7 @@ export const ResourceManagerView: React.FC<ResourceManagerViewProps> = ({
 
     return (
       <div className="flex items-center justify-end gap-1.5">
-        {item.drive === 'C' && item.category === 'models' && (
+        {item.drive === 'C' && (item.category === 'models' || item.category === 'ai_projects') && (
           <button
             type="button"
             onClick={(e) => {
@@ -246,6 +256,27 @@ export const ResourceManagerView: React.FC<ResourceManagerViewProps> = ({
             </label>
 
             <div className="flex items-center gap-1.5">
+              <label htmlFor="harness-filter" className="sr-only">
+                按 Harness 筛选
+              </label>
+              <select
+                id="harness-filter"
+                value={filter.harness}
+                onChange={(e) =>
+                  onChangeFilter({ ...filter, harness: e.target.value })
+                }
+                className="text-xs py-1.5 px-2.5 rounded-md bg-white dark:bg-[#0E1117] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#0067C0]"
+              >
+                <option value="all">全部 Harness ({availableHarnesses.length})</option>
+                {availableHarnesses.map((h) => (
+                  <option key={h} value={h}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5">
               <ArrowDownUp className="w-3.5 h-3.5 text-slate-400" />
               <label htmlFor="resource-sort" className="sr-only">
                 排序方式
@@ -328,6 +359,7 @@ export const ResourceManagerView: React.FC<ResourceManagerViewProps> = ({
                 onClick={() =>
                   onChangeFilter({
                     category: 'all',
+                    harness: 'all',
                     search: '',
                     onlyActiveOrStartup: false,
                     sortBy: 'diskGB',
@@ -394,6 +426,14 @@ export const ResourceManagerView: React.FC<ResourceManagerViewProps> = ({
                           </div>
                           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate">
                             <span>{CATEGORY_META[item.category].shortLabel}</span>
+                            {item.harnessName && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[#0067C0] dark:text-[#4CC2FF]">
+                                  {item.harnessName}
+                                </span>
+                              </>
+                            )}
                             <span aria-hidden="true">·</span>
                             <span>{item.drive}: 盘</span>
                             {item.duplicateOf && (
@@ -489,6 +529,50 @@ export const ResourceManagerView: React.FC<ResourceManagerViewProps> = ({
                 </dd>
               </div>
             </dl>
+
+            {inspectedItem.projectSubBreakdown && inspectedItem.projectSubBreakdown.length > 0 && (
+              <div className="space-y-2 text-xs pb-3 border-b border-slate-100 dark:border-slate-800">
+                <div className="font-medium text-slate-700 dark:text-slate-300">
+                  子目录 / Harness 存储构成拆解
+                </div>
+                <div className="space-y-2">
+                  {inspectedItem.projectSubBreakdown.map((sub) => {
+                    const maxSub = Math.max(
+                      0.1,
+                      ...inspectedItem.projectSubBreakdown!.map((x) => x.sizeGB)
+                    );
+                    const pct = Math.max(6, Math.round((sub.sizeGB / maxSub) * 100));
+                    return (
+                      <div key={sub.label} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-700 dark:text-slate-300 truncate">
+                            {sub.label}
+                          </span>
+                          <span className="font-mono tabular-nums shrink-0 text-slate-900 dark:text-slate-100">
+                            {formatGB(sub.sizeGB)}
+                            {sub.reclaimable && (
+                              <span className="ml-1.5 text-[#0067C0] dark:text-[#4CC2FF]">
+                                可清理
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-xs overflow-hidden">
+                          <div
+                            className={`h-full ${
+                              sub.reclaimable
+                                ? 'bg-[#D97706] dark:bg-[#FBBF24]'
+                                : 'bg-[#0067C0] dark:bg-[#4CC2FF]'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2 text-xs">
               <div>

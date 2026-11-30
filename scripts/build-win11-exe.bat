@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 echo ============================================================
-echo   智析 Win11 — Windows 11 EXE 安装包与一键卸载程序构建脚本
+echo   智析 Win11 — Windows 11 一键安装/覆盖安装包构建脚本
 echo ============================================================
 echo.
 
@@ -24,14 +24,14 @@ echo [3/4] 安装 Windows 桌面端打包工具 (Electron + electron-builder)...
 call npm install --no-save electron electron-builder
 if %errorlevel% neq 0 exit /b %errorlevel%
 
-echo [4/4] 打包 Windows 11 NSIS 安装程序 (.exe) 与一键卸载程序...
+echo [4/4] 打包 Windows 11 一键安装/覆盖安装程序 (.exe) 与一键卸载程序...
 call npx electron-builder --win nsis --x64 --config electron-builder.yml
 if %errorlevel% neq 0 exit /b %errorlevel%
 
 echo.
 echo ============================================================
 echo   构建完成！安装包已输出至 release\ 目录：
-echo   - 安装程序: release\智析Win11-Setup-*.exe
+echo   - 一键/覆盖安装程序: release\WinAI-Lens-Setup-*.exe
 echo   - 安装后自动生成一键卸载程序: Uninstall 智析Win11.exe
 echo ============================================================
 pause

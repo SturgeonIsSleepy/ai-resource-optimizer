@@ -14,7 +14,11 @@ interface OverviewViewProps {
   summary: SystemSummary;
   resources: AiResourceItem[];
   targetMigrationDrive: string;
-  onNavigate: (section: NavSection, categoryFilter?: ResourceCategory | 'all') => void;
+  onNavigate: (
+    section: NavSection,
+    categoryFilter?: ResourceCategory | 'all',
+    harnessFilter?: string | 'all'
+  ) => void;
   onQuickAction: (item: AiResourceItem) => void;
 }
 
@@ -107,7 +111,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             )}
           </div>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {hardware.systemDriveLetter}: 盘占比 {formatGB(summary.currentCDriveAiGB)} ({cDriveAiPercent}%)
+            {hardware.systemDriveLetter}: 盘 {formatGB(summary.currentCDriveAiGB)} ({cDriveAiPercent}%) · 项目目录 {formatGB(summary.aiProjectDiskGB)}
           </p>
         </div>
 
@@ -417,6 +421,81 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Row 2.5: Multi-Harness & AI Project Workspace Storage Breakdown */}
+      {summary.byHarness.length > 0 && (
+        <section
+          aria-label="多 Harness 与 AI 项目工作区占用"
+          className="bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 rounded-lg p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                多 Harness 与 AI 项目工作区存储分布
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                已识别 {summary.harnessCount} 个独立 AI Harness / 项目工作区，点击任一条目可进入资源管理按 Harness 筛选清理
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs">
+              <button
+                type="button"
+                onClick={() => onNavigate('manager', 'harnesses', 'all')}
+                className="text-[#0067C0] dark:text-[#4CC2FF] hover:underline font-medium whitespace-nowrap"
+              >
+                查看全部 Harness
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('manager', 'ai_projects', 'all')}
+                className="text-[#0067C0] dark:text-[#4CC2FF] hover:underline font-medium whitespace-nowrap"
+              >
+                查看 AI 项目目录
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            {(() => {
+              const maxHarnessDisk = Math.max(1, ...summary.byHarness.map((h) => h.diskGB));
+              return summary.byHarness.map((h) => {
+                const widthPct = Math.max(5, Math.round((h.diskGB / maxHarnessDisk) * 100));
+                return (
+                  <button
+                    key={h.harnessName}
+                    type="button"
+                    onClick={() => onNavigate('manager', 'all', h.harnessName)}
+                    className="p-3.5 rounded-md border border-slate-200 dark:border-slate-800 hover:border-[#0067C0] dark:hover:border-[#4CC2FF] text-left transition-colors bg-slate-50/40 dark:bg-[#121620]"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {h.harnessName}
+                      </span>
+                      <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 shrink-0">
+                        {formatGB(h.diskGB)}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full bg-slate-200/70 dark:bg-slate-800 rounded-xs overflow-hidden">
+                      <div
+                        className="h-full bg-[#0067C0] dark:bg-[#4CC2FF] transition-all duration-300"
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span>
+                        {h.itemCount} 项{h.vramGB > 0 ? ` · VRAM ${formatGB(h.vramGB)}` : ''}
+                      </span>
+                      <span className="text-[#0067C0] dark:text-[#4CC2FF]">
+                        可清理 {formatGB(h.reclaimableGB)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              });
+            })()}
+          </div>
+        </section>
+      )}
 
       {/* Row 3: Top Resource Consumers with Inline Quick Actions */}
       <section className="bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 rounded-lg">

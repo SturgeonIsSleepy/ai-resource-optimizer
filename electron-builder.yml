@@ -15,15 +15,17 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: "${productName}-Setup-${version}.${ext}"
+  artifactName: "WinAI-Lens-Setup-${version}.${ext}"
 nsis:
-  oneClick: false
+  oneClick: true
   perMachine: false
-  allowToChangeInstallationDirectory: true
+  allowElevation: true
+  allowToChangeInstallationDirectory: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 智析Win11
   uninstallDisplayName: 智析Win11
+  runAfterFinish: true
   deleteAppDataOnUninstall: true
   include: build/installer.nsh
   language: "2052"

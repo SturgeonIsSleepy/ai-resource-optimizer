@@ -1,12 +1,16 @@
-name: Build Windows 11 EXE Installer
+name: Build & Release Windows 11 EXE Installer
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ "v*" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build-win11-exe:
+  build-and-release-win11-exe:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -26,11 +30,39 @@ jobs:
       - name: Install Electron packager
         run: npm install --no-save electron electron-builder
 
-      - name: Package Windows 11 NSIS Installer (with One-Click Uninstaller)
+      - name: Package Windows 11 One-Click Overwrite Installer EXE
         run: npx electron-builder --win nsis --x64 --config electron-builder.yml
 
-      - name: Upload Windows 11 Installer EXE Artifact
+      - name: Resolve Release Tag
+        id: release_meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME
+          } else {
+            $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+            $ver = if ($pkg.version) { $pkg.version } else { "1.0.0" }
+            $tag = "v$ver-latest"
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
           name: WinAI-Lens-Win11-Installer-x64
           path: release/*.exe
+
+      - name: Publish One-Click Installer EXE to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: "智析 Win11 Windows 11 一键安装包 (${{ steps.release_meta.outputs.tag }})"
+          make_latest: true
+          body: |
+            ## 智析 Win11 — Windows 11 AI 资源占用分析与管理工具
+
+            - **一键安装 & 支持覆盖安装**：直接双击下方 `WinAI-Lens-Setup-*.exe` 即可一键安装；已有旧版本时会自动关闭旧进程并无损覆盖升级。
+            - **自带一键卸载程序**：安装完成后将在安装目录及开始菜单自动生成 `Uninstall 智析Win11.exe`（`一键卸载 智析Win11`），双击即可完整清理程序、快捷方式与本地缓存。
+            - **多 Harness 与 AI 项目文件夹支持**：覆盖 Claude Code、Codex CLI、Gemini CLI、Cursor / Cline、Ollama、LM Studio、ComfyUI、lm-eval / Promptfoo 以及本地 AI 项目目录（`.venv`、`checkpoints`、向量库、数据集缓存）。
+          files: |
+            release/WinAI-Lens-Setup-*.exe

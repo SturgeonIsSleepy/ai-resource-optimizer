@@ -3,8 +3,10 @@ import {
   AiResourceItem,
   AppliedAction,
   CategorySummary,
+  HarnessSummary,
   OptimizationConfig,
   OptimizationRecommendation,
+  ProjectSubStorage,
   ResourceCategory,
   ResourceFilterState,
   SystemSnapshot,
@@ -16,6 +18,8 @@ export const CATEGORY_META: Record<
   { label: string; shortLabel: string; color: string }
 > = {
   models: { label: '本地模型与权重', shortLabel: '模型权重', color: '#0067C0' },
+  harnesses: { label: '多 Harness 代理与评测存储', shortLabel: '多 Harness', color: '#7C3AED' },
+  ai_projects: { label: 'AI 项目文件夹占用', shortLabel: 'AI 项目', color: '#0284C7' },
   processes: { label: 'AI 推理与容器进程', shortLabel: '推理进程', color: '#0D9488' },
   dev_cache: { label: 'AI 开发环境与缓存', shortLabel: '开发缓存', color: '#D97706' },
   system_ai: { label: 'Win11 系统 AI 组件', shortLabel: '系统组件', color: '#4F46E5' },
@@ -24,6 +28,8 @@ export const CATEGORY_META: Record<
 
 const ALL_CATEGORIES: ResourceCategory[] = [
   'models',
+  'harnesses',
+  'ai_projects',
   'processes',
   'dev_cache',
   'system_ai',
@@ -162,11 +168,29 @@ export function createActionForResource(
     case 'clean_files': {
       const diskSaved = round1(item.reclaimableGB > 0 ? item.reclaimableGB : item.diskGB);
       const cDriveSaved = item.drive.toUpperCase() === 'C' ? diskSaved : 0;
-      let cmd = `Remove-Item -LiteralPath '${safePath}' -Recurse -Force -ErrorAction SilentlyContinue`;
+      const splitPaths = item.path
+        .split(';')
+        .map((p) => p.trim().replace(/'/g, "''"))
+        .filter(Boolean);
+      let cmd =
+        splitPaths.length > 1
+          ? splitPaths
+              .map(
+                (p) =>
+                  `Remove-Item -LiteralPath '${p}\\sessions','${p}\\tmp','${p}\\debug' -Recurse -Force -ErrorAction SilentlyContinue`
+              )
+              .join('; ')
+          : `Remove-Item -LiteralPath '${safePath}' -Recurse -Force -ErrorAction SilentlyContinue`;
       if (item.id.includes('conda')) {
         cmd = `conda clean --all --yes; Remove-Item -LiteralPath '${safePath}\\*.tar.bz2' -Force -ErrorAction SilentlyContinue`;
       } else if (item.id.includes('pip')) {
         cmd = `python -m pip cache purge; Remove-Item -LiteralPath '${safePath}' -Recurse -Force -ErrorAction SilentlyContinue`;
+      } else if (item.category === 'ai_projects') {
+        cmd = `Remove-Item -LiteralPath '${safePath}\\checkpoints','${safePath}\\wandb','${safePath}\\harness_traces','${safePath}\\eval_logs' -Recurse -Force -ErrorAction SilentlyContinue`;
+      } else if (item.id.includes('cline')) {
+        cmd = `Remove-Item -LiteralPath '${safePath}\\checkpoints','${safePath}\\tasks' -Recurse -Force -ErrorAction SilentlyContinue`;
+      } else if (item.id.includes('claude-code')) {
+        cmd = `Remove-Item -LiteralPath '${safePath}\\debug','${safePath}\\shell-snapshots' -Recurse -Force -ErrorAction SilentlyContinue`;
       }
       return {
         id,
@@ -278,6 +302,35 @@ export function computeSystemSummary(
     };
   });
 
+  const byHarnessMap = new Map<string, HarnessSummary>();
+  for (const r of current) {
+    if (!r.harnessName) continue;
+    const prev = byHarnessMap.get(r.harnessName);
+    if (prev) {
+      prev.itemCount += 1;
+      prev.diskGB = round1(prev.diskGB + r.diskGB);
+      prev.vramGB = round1(prev.vramGB + r.vramGB);
+      prev.ramGB = round1(prev.ramGB + r.ramGB);
+      prev.reclaimableGB = round1(prev.reclaimableGB + r.reclaimableGB);
+    } else {
+      byHarnessMap.set(r.harnessName, {
+        harnessName: r.harnessName,
+        itemCount: 1,
+        diskGB: round1(r.diskGB),
+        vramGB: round1(r.vramGB),
+        ramGB: round1(r.ramGB),
+        reclaimableGB: round1(r.reclaimableGB),
+      });
+    }
+  }
+  const byHarness = Array.from(byHarnessMap.values()).sort(
+    (a, b) => b.diskGB + b.vramGB * 4 - (a.diskGB + a.vramGB * 4)
+  );
+
+  const aiProjectDiskGB = round1(
+    current.filter((r) => r.category === 'ai_projects').reduce((s, r) => s + r.diskGB, 0)
+  );
+
   return {
     initialDiskGB,
     currentDiskGB,
@@ -297,7 +350,10 @@ export function computeSystemSummary(
     runningProcessCount: current.filter((r) => r.status === 'running').length,
     startupEnabledCount: current.filter((r) => r.status === 'startup').length,
     duplicateModelCount: current.filter((r) => Boolean(r.duplicateOf) && r.diskGB > 0).length,
+    harnessCount: byHarness.length,
+    aiProjectDiskGB,
     byCategory,
+    byHarness,
   };
 }
 
@@ -465,6 +521,62 @@ export function generateOptimizations(
     });
   }
 
+  // 7. Multi-Harness historical snapshots & shadow git checkpoints
+  const harnessCaches = snapshot.resources.filter(
+    (r) => r.category === 'harnesses' && r.reclaimableGB >= 5
+  );
+  if (harnessCaches.length > 0) {
+    const totalHarnessSave = round1(harnessCaches.reduce((s, r) => s + r.reclaimableGB, 0));
+    const allCleaned = harnessCaches.every((r) => appliedIds.has(`${r.id}::clean_files`));
+    recs.push({
+      id: 'opt-multi-harness-cleanup',
+      title: `清理多 Harness 历史快照与 Shadow Git 检查点 (${harnessCaches.length} 组)`,
+      severity: totalHarnessSave >= 25 ? 'high' : 'medium',
+      category: 'harnesses',
+      summary: `覆盖 ${harnessCaches.map((h) => h.harnessName || h.provider).join('、')} 的会话日志、影子检查点与评测数据库缓存，清理历史快照可立即释放 ${formatGB(totalHarnessSave)} 空间。`,
+      impactText: `释放 ${formatGB(totalHarnessSave)} Harness 存储空间`,
+      diskGainGB: totalHarnessSave,
+      cDriveGainGB: round1(
+        harnessCaches
+          .filter((r) => r.drive.toUpperCase() === sysDrive)
+          .reduce((s, r) => s + r.reclaimableGB, 0)
+      ),
+      vramGainGB: 0,
+      ramGainGB: 0,
+      affectedResourceIds: harnessCaches.map((h) => h.id),
+      actionType: 'clean_files',
+      applied: allCleaned,
+    });
+  }
+
+  // 8. AI project folders checkpoints & duplicate .venv cleanup
+  const projectBloat = snapshot.resources.filter(
+    (r) => r.category === 'ai_projects' && r.reclaimableGB >= 5
+  );
+  if (projectBloat.length > 0) {
+    const totalProjSave = round1(projectBloat.reduce((s, r) => s + r.reclaimableGB, 0));
+    const allCleaned = projectBloat.every((r) => appliedIds.has(`${r.id}::clean_files`));
+    recs.push({
+      id: 'opt-ai-projects-bloat',
+      title: `精简 AI 项目文件夹中间 Checkpoints、回放日志与重复 .venv`,
+      severity: totalProjSave >= 20 ? 'high' : 'medium',
+      category: 'ai_projects',
+      summary: `检测到 ${projectBloat.length} 个本地 AI 项目目录存在大量中间训练 checkpoints、wandb 日志或重复安装的独立 PyTorch .venv，清理冗余产物可释放 ${formatGB(totalProjSave)}。`,
+      impactText: `释放 ${formatGB(totalProjSave)} AI 项目存储`,
+      diskGainGB: totalProjSave,
+      cDriveGainGB: round1(
+        projectBloat
+          .filter((r) => r.drive.toUpperCase() === sysDrive)
+          .reduce((s, r) => s + r.reclaimableGB, 0)
+      ),
+      vramGainGB: 0,
+      ramGainGB: 0,
+      affectedResourceIds: projectBloat.map((p) => p.id),
+      actionType: 'clean_files',
+      applied: allCleaned,
+    });
+  }
+
   // Suppress unused variable warning while keeping effective available for future rules
   void effective;
 
@@ -479,6 +591,7 @@ export function filterAndSortResources(
 
   const filtered = resources.filter((item) => {
     if (filter.category !== 'all' && item.category !== filter.category) return false;
+    if (filter.harness !== 'all' && item.harnessName !== filter.harness) return false;
     if (
       filter.onlyActiveOrStartup &&
       item.status !== 'running' &&
@@ -487,7 +600,8 @@ export function filterAndSortResources(
       return false;
     }
     if (q) {
-      const hay = `${item.name} ${item.provider} ${item.path} ${item.description}`.toLowerCase();
+      const subLabels = (item.projectSubBreakdown ?? []).map((s) => s.label).join(' ');
+      const hay = `${item.name} ${item.provider} ${item.harnessName ?? ''} ${item.path} ${item.description} ${subLabels}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -597,12 +711,21 @@ export function generatePowerShellScript(
 export function generateScannerScript(): string {
   return `#Requires -Version 5.1
 # ==========================================================================
-# 智析 Win11 — Windows 11 本机 AI 资源扫描采集器 (WinAI-Scan.ps1)
-# 运行后会在当前目录生成 winai-snapshot.json，上传至应用即可生成可视化报告
+# 智析 Win11 — Windows 11 本机 AI 资源与多 Harness 扫描采集器 (WinAI-Scan.ps1)
+# 支持自定义扫描 AI 项目根目录: .\\WinAI-Scan.ps1 -ProjectRoots "D:\\AI_Projects","C:\\Users\\$env:USERNAME\\Projects"
 # ==========================================================================
 
+param(
+  [string[]]$ProjectRoots = @(
+    "$env:USERPROFILE\\Projects",
+    "$env:USERPROFILE\\Documents\\AI",
+    "D:\\AI_Projects",
+    "D:\\Projects"
+  )
+)
+
 $ErrorActionPreference = "SilentlyContinue"
-Write-Host "正在扫描 Windows 11 本机 AI 进程、GPU 显存与模型缓存目录..." -ForegroundColor Cyan
+Write-Host "正在扫描 Windows 11 AI 进程、显存、多 Harness 存储与 AI 项目目录..." -ForegroundColor Cyan
 
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
@@ -627,17 +750,24 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
 
 $resources = New-Object System.Collections.ArrayList
 
-# 1. 扫描运行中的 AI 相关进程
-$aiPatterns = "ollama|llama|comfy|python|vmmem|cursor|chatgpt|claude|lm studio|aihost|msedge"
+# 1. 扫描运行中的 AI 与多 Harness 进程
+$aiPatterns = "ollama|llama|comfy|python|vmmem|cursor|windsurf|chatgpt|claude|codex|gemini|lm studio|jan|aihost|msedge"
 Get-Process | Where-Object { $_.ProcessName -match $aiPatterns } | ForEach-Object {
   $ramGB = [math]::Round($_.WorkingSet64 / 1GB, 2)
   $vramGB = if ($gpuProcs.ContainsKey($_.Id)) { $gpuProcs[$_.Id] } else { 0 }
   if ($ramGB -ge 0.25 -or $vramGB -gt 0) {
+    $harness = if ($_.ProcessName -match "ollama") { "Ollama" }
+      elseif ($_.ProcessName -match "comfy") { "ComfyUI" }
+      elseif ($_.ProcessName -match "claude") { "Claude Code" }
+      elseif ($_.ProcessName -match "cursor|windsurf") { "Cursor / Cline" }
+      elseif ($_.ProcessName -match "codex|gemini") { "Codex / Gemini CLI" }
+      else { $null }
     [void]$resources.Add(@{
       id = "proc-$($_.Id)"
       name = "$($_.ProcessName).exe (PID $($_.Id))"
       provider = $_.ProcessName
-      category = if ($_.ProcessName -match "aihost|msedge") { "system_ai" } elseif ($_.ProcessName -match "cursor|chatgpt|claude") { "desktop_apps" } else { "processes" }
+      harnessName = $harness
+      category = if ($_.ProcessName -match "aihost|msedge") { "system_ai" } elseif ($_.ProcessName -match "cursor|windsurf|chatgpt") { "desktop_apps" } else { "processes" }
       status = "running"
       diskGB = 0.2
       vramGB = $vramGB
@@ -650,21 +780,29 @@ Get-Process | Where-Object { $_.ProcessName -match $aiPatterns } | ForEach-Objec
       lastUsedDaysAgo = 0
       reclaimableGB = 0
       safety = "active"
-      description = "本机扫描到的活跃 AI 相关进程。"
+      description = "本机扫描到的活跃 AI / Harness 相关进程。"
       recommendedAction = "stop_process"
     })
   }
 }
 
-# 2. 扫描常见 Windows 11 AI 模型与缓存目录
+# 2. 扫描多 Harness 存储目录、模型库与开发缓存
 $targets = @(
-  @{ id="dir-hf"; name="HuggingFace 模型缓存"; provider="HuggingFace"; cat="models"; path="$env:USERPROFILE\\.cache\\huggingface"; action="migrate_drive" },
-  @{ id="dir-ollama"; name="Ollama 本地模型库"; provider="Ollama"; cat="models"; path="$env:USERPROFILE\\.ollama\\models"; action="migrate_drive" },
-  @{ id="dir-lmstudio"; name="LM Studio 模型目录"; provider="LM Studio"; cat="models"; path="$env:USERPROFILE\\.cache\\lm-studio\\models"; action="clean_files" },
-  @{ id="dir-pip"; name="Python pip 缓存"; provider="Python"; cat="dev_cache"; path="$env:LOCALAPPDATA\\pip\\cache"; action="clean_files" },
-  @{ id="dir-uv"; name="Python uv 缓存"; provider="uv"; cat="dev_cache"; path="$env:LOCALAPPDATA\\uv\\cache"; action="clean_files" },
-  @{ id="dir-recall"; name="Windows AI / Recall 本地索引"; provider="Microsoft"; cat="system_ai"; path="$env:LOCALAPPDATA\\CoreAIPlatform.00"; action="disable_startup" },
-  @{ id="dir-cursor"; name="Cursor 工作区与 AI 索引"; provider="Cursor"; cat="desktop_apps"; path="$env:APPDATA\\Cursor\\User\\workspaceStorage"; action="clean_files" }
+  @{ id="dir-hf"; name="HuggingFace 模型缓存"; provider="HuggingFace"; harness="HuggingFace"; cat="models"; path="$env:USERPROFILE\\.cache\\huggingface"; action="migrate_drive" },
+  @{ id="dir-ollama"; name="Ollama 本地模型库"; provider="Ollama"; harness="Ollama"; cat="models"; path="$env:USERPROFILE\\.ollama\\models"; action="migrate_drive" },
+  @{ id="dir-lmstudio"; name="LM Studio 模型目录"; provider="LM Studio"; harness="LM Studio"; cat="models"; path="$env:USERPROFILE\\.cache\\lm-studio\\models"; action="clean_files" },
+  @{ id="dir-claude"; name="Claude Code Harness 会话与 MCP 存储"; provider="Claude Code"; harness="Claude Code"; cat="harnesses"; path="$env:USERPROFILE\\.claude"; action="clean_files" },
+  @{ id="dir-codex"; name="Codex CLI Harness 会话与沙箱缓存"; provider="Codex CLI"; harness="Codex / Gemini CLI"; cat="harnesses"; path="$env:USERPROFILE\\.codex"; action="clean_files" },
+  @{ id="dir-gemini"; name="Gemini CLI Harness 扩展与轨迹缓存"; provider="Gemini CLI"; harness="Codex / Gemini CLI"; cat="harnesses"; path="$env:USERPROFILE\\.gemini"; action="clean_files" },
+  @{ id="dir-cline"; name="VS Code Cline Harness 影子仓库与检查点"; provider="Cline"; harness="Cursor / Cline"; cat="harnesses"; path="$env:APPDATA\\Code\\User\\globalStorage\\saoudrizwan.claude-dev"; action="clean_files" },
+  @{ id="dir-roo"; name="VS Code Roo Code Harness 检查点存储"; provider="Roo Code"; harness="Cursor / Cline"; cat="harnesses"; path="$env:APPDATA\\Code\\User\\globalStorage\\rooveterinaryinc.roo-cline"; action="clean_files" },
+  @{ id="dir-promptfoo"; name="Promptfoo 评测 Harness 数据库与缓存"; provider="Promptfoo"; harness="lm-eval / Promptfoo"; cat="harnesses"; path="$env:USERPROFILE\\.promptfoo"; action="clean_files" },
+  @{ id="dir-lmeval"; name="lm-evaluation-harness 评测缓存"; provider="lm-eval"; harness="lm-eval / Promptfoo"; cat="harnesses"; path="$env:USERPROFILE\\.cache\\lm_eval"; action="clean_files" },
+  @{ id="dir-jan"; name="Jan 本地模型与对话存储"; provider="Jan AI"; harness="Jan"; cat="models"; path="$env:APPDATA\\Jan"; action="migrate_drive" },
+  @{ id="dir-pip"; name="Python pip 缓存"; provider="Python"; harness=$null; cat="dev_cache"; path="$env:LOCALAPPDATA\\pip\\cache"; action="clean_files" },
+  @{ id="dir-uv"; name="Python uv 缓存"; provider="uv"; harness=$null; cat="dev_cache"; path="$env:LOCALAPPDATA\\uv\\cache"; action="clean_files" },
+  @{ id="dir-recall"; name="Windows AI / Recall 本地索引"; provider="Microsoft"; harness=$null; cat="system_ai"; path="$env:LOCALAPPDATA\\CoreAIPlatform.00"; action="disable_startup" },
+  @{ id="dir-cursor"; name="Cursor 工作区与 AI 索引"; provider="Cursor"; harness="Cursor / Cline"; cat="desktop_apps"; path="$env:APPDATA\\Cursor\\User\\workspaceStorage"; action="clean_files" }
 )
 
 foreach ($t in $targets) {
@@ -676,6 +814,7 @@ foreach ($t in $targets) {
         id = $t.id
         name = $t.name
         provider = $t.provider
+        harnessName = $t.harness
         category = $t.cat
         status = "idle"
         diskGB = $gb
@@ -686,11 +825,65 @@ foreach ($t in $targets) {
         drive = $t.path.Substring(0,1).ToUpper()
         path = $t.path
         lastUsedDaysAgo = 7
-        reclaimableGB = if ($t.cat -eq "dev_cache") { $gb } else { [math]::Round($gb * 0.4, 2) }
-        safety = if ($t.cat -eq "dev_cache") { "safe" } else { "caution" }
-        description = "Windows 11 本机扫描检测到的 AI 存储目录。"
+        reclaimableGB = if ($t.cat -in @("dev_cache","harnesses")) { [math]::Round($gb * 0.75, 2) } else { [math]::Round($gb * 0.4, 2) }
+        safety = if ($t.cat -in @("dev_cache","harnesses")) { "safe" } else { "caution" }
+        description = "Windows 11 本机扫描检测到的 AI / Harness 存储目录。"
         recommendedAction = $t.action
       })
+    }
+  }
+}
+
+# 3. 扫描本地 AI 项目文件夹 (.venv / checkpoints / vector_db / datasets / .claude / .cursor)
+$aiSubMarkers = @(".venv","venv","checkpoints","vector_db","chroma","qdrant","lancedb","datasets","wandb",".claude",".cursor","harness_traces","eval_logs")
+$projIdx = 0
+foreach ($root in $ProjectRoots) {
+  if (-not (Test-Path $root)) { continue }
+  Get-ChildItem -Path $root -Directory -Force | ForEach-Object {
+    $projDir = $_
+    $subBreakdown = New-Object System.Collections.ArrayList
+    $matchedAi = $false
+    $reclaimBytes = 0
+    foreach ($marker in $aiSubMarkers) {
+      $subPath = Join-Path $projDir.FullName $marker
+      if (Test-Path $subPath) {
+        $matchedAi = $true
+        $subBytes = (Get-ChildItem -Path $subPath -Recurse -File -Force | Measure-Object -Property Length -Sum).Sum
+        $subGB = [math]::Round($subBytes / 1GB, 2)
+        if ($subGB -ge 0.05) {
+          $isRec = $marker -in @("checkpoints","wandb","harness_traces","eval_logs",".claude",".cursor")
+          if ($isRec) { $reclaimBytes += $subBytes }
+          [void]$subBreakdown.Add(@{ label = "$marker/"; sizeGB = $subGB; reclaimable = $isRec })
+        }
+      }
+    }
+    if ($matchedAi) {
+      $totalBytes = (Get-ChildItem -Path $projDir.FullName -Recurse -File -Force | Measure-Object -Property Length -Sum).Sum
+      $totalGB = [math]::Round($totalBytes / 1GB, 2)
+      if ($totalGB -ge 0.2) {
+        $projIdx++
+        [void]$resources.Add(@{
+          id = "proj-$projIdx-$($projDir.Name)"
+          name = "AI 项目文件夹：$($projDir.Name)"
+          provider = "本地 AI 项目目录"
+          harnessName = "AI 项目工作区"
+          category = "ai_projects"
+          status = "idle"
+          diskGB = $totalGB
+          vramGB = 0
+          ramGB = 0
+          cpuPercent = 0
+          npuPercent = 0
+          drive = $projDir.FullName.Substring(0,1).ToUpper()
+          path = $projDir.FullName
+          lastUsedDaysAgo = [math]::Max(0, ((Get-Date) - $projDir.LastWriteTime).Days)
+          reclaimableGB = [math]::Round($reclaimBytes / 1GB, 2)
+          safety = "caution"
+          projectSubBreakdown = $subBreakdown
+          description = "检测到包含 AI 虚拟环境、训练权重、向量库或代理 Harness 缓存的本地项目文件夹。"
+          recommendedAction = if ($projDir.FullName.Substring(0,1).ToUpper() -eq "C") { "migrate_drive" } else { "clean_files" }
+        })
+      }
     }
   }
 }
@@ -712,14 +905,14 @@ $snapshot = @{
     dataDriveLetter = if ($dDrive) { "D" } else { "C" }
     dataDriveFreeGB = if ($dDrive) { [math]::Round($dDrive.Free / 1GB, 0) } else { [math]::Round($cDrive.Free / 1GB, 0) }
     scannedAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-    sourceLabel = "PowerShell 本机采集 JSON"
+    sourceLabel = "PowerShell 本机多 Harness 采集 JSON"
   }
   resources = $resources
 }
 
 $outFile = Join-Path (Get-Location) "winai-snapshot.json"
-$snapshot | ConvertTo-Json -Depth 6 | Set-Content -Path $outFile -Encoding UTF8
-Write-Host "采集完成！已输出至: $outFile" -ForegroundColor Green`;
+$snapshot | ConvertTo-Json -Depth 7 | Set-Content -Path $outFile -Encoding UTF8
+Write-Host "采集完成！共检测到 $($resources.Count) 项 AI / Harness / 项目存储，已输出至: $outFile" -ForegroundColor Green`;
 }
 
 export function parseSnapshotJson(
@@ -756,10 +949,21 @@ export function parseSnapshotJson(
       ? (r.category as ResourceCategory)
       : 'models';
 
+    const subBreakdown: ProjectSubStorage[] | undefined = Array.isArray(r.projectSubBreakdown)
+      ? r.projectSubBreakdown
+          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+          .map((s) => ({
+            label: typeof s.label === 'string' ? s.label : '子目录',
+            sizeGB: Math.max(0, Number(s.sizeGB) || 0),
+            reclaimable: Boolean(s.reclaimable),
+          }))
+      : undefined;
+
     cleanedResources.push({
       id: typeof r.id === 'string' && r.id ? r.id : `imported-${i}`,
       name: r.name,
       provider: typeof r.provider === 'string' ? r.provider : '本机检测',
+      harnessName: typeof r.harnessName === 'string' && r.harnessName ? r.harnessName : undefined,
       category: cat,
       status:
         r.status === 'running' ||
@@ -787,6 +991,7 @@ export function parseSnapshotJson(
           ? r.safety
           : 'caution',
       duplicateOf: typeof r.duplicateOf === 'string' ? r.duplicateOf : undefined,
+      projectSubBreakdown: subBreakdown && subBreakdown.length > 0 ? subBreakdown : undefined,
       description:
         typeof r.description === 'string' && r.description
           ? r.description
@@ -875,38 +1080,88 @@ export function analyzeLocalDirectoryFiles(
       ext: string;
       latestModified: number;
       samplePath: string;
+      detectedCategory: ResourceCategory;
+      detectedHarness?: string;
+      subMap: Map<string, number>;
     }
   >();
 
   for (const file of files) {
+    const lowerPath = file.relativePath.toLowerCase();
     const lowerName = file.name.toLowerCase();
     const dotIdx = lowerName.lastIndexOf('.');
     const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+
     const isAiModel = AI_MODEL_EXTS.has(ext) || lowerName.includes('sha256-');
+    const isHarnessPath =
+      lowerPath.includes('.claude') ||
+      lowerPath.includes('.codex') ||
+      lowerPath.includes('.gemini') ||
+      lowerPath.includes('promptfoo') ||
+      lowerPath.includes('claude-dev') ||
+      lowerPath.includes('roo-cline') ||
+      lowerPath.includes('lm_eval') ||
+      lowerPath.includes('harness_traces');
+    const isAiProjectPath =
+      lowerPath.includes('/.venv/') ||
+      lowerPath.includes('/checkpoints/') ||
+      lowerPath.includes('/vector_db/') ||
+      lowerPath.includes('/chroma/') ||
+      lowerPath.includes('/qdrant/') ||
+      lowerPath.includes('/lancedb/') ||
+      lowerPath.includes('/datasets/') ||
+      lowerPath.includes('/wandb/') ||
+      lowerPath.includes('/eval_logs/');
     const isCache =
-      file.relativePath.toLowerCase().includes('cache') ||
-      file.relativePath.toLowerCase().includes('pkgs') ||
+      lowerPath.includes('cache') ||
+      lowerPath.includes('pkgs') ||
       ext === '.whl' ||
       ext === '.conda';
 
-    if (!isAiModel && !isCache && file.size < 50 * 1024 * 1024) continue;
+    if (!isAiModel && !isHarnessPath && !isAiProjectPath && !isCache && file.size < 50 * 1024 * 1024) {
+      continue;
+    }
 
-    const topDir = file.relativePath.split('/')[0] || 'SelectedFolder';
-    const subDir = file.relativePath.split('/')[1] || file.name;
-    const key = `${topDir}/${subDir}`;
+    const parts = file.relativePath.split('/').filter(Boolean);
+    const topDir = parts[0] || 'SelectedFolder';
+    const subDir = parts[1] || file.name;
+    const key = isAiProjectPath ? topDir : `${topDir}/${subDir}`;
+
+    let detectedCategory: ResourceCategory = 'models';
+    let detectedHarness: string | undefined;
+
+    if (isHarnessPath) {
+      detectedCategory = 'harnesses';
+      if (lowerPath.includes('.claude')) detectedHarness = 'Claude Code';
+      else if (lowerPath.includes('.codex') || lowerPath.includes('.gemini')) detectedHarness = 'Codex / Gemini CLI';
+      else if (lowerPath.includes('claude-dev') || lowerPath.includes('roo-cline')) detectedHarness = 'Cursor / Cline';
+      else if (lowerPath.includes('promptfoo') || lowerPath.includes('lm_eval')) detectedHarness = 'lm-eval / Promptfoo';
+      else detectedHarness = '多 Harness';
+    } else if (isAiProjectPath) {
+      detectedCategory = 'ai_projects';
+      detectedHarness = 'AI 项目工作区';
+    } else if (isCache) {
+      detectedCategory = 'dev_cache';
+    }
 
     const prev = grouped.get(key);
     if (prev) {
       prev.bytes += file.size;
       prev.fileCount += 1;
       prev.latestModified = Math.max(prev.latestModified, file.lastModified);
+      prev.subMap.set(subDir, (prev.subMap.get(subDir) ?? 0) + file.size);
     } else {
+      const subMap = new Map<string, number>();
+      subMap.set(subDir, file.size);
       grouped.set(key, {
         bytes: file.size,
         fileCount: 1,
-        ext: ext || 'blob',
+        ext: ext || 'dir',
         latestModified: file.lastModified,
         samplePath: file.relativePath.replace(/\//g, '\\'),
+        detectedCategory,
+        detectedHarness,
+        subMap,
       });
     }
   }
@@ -914,7 +1169,7 @@ export function analyzeLocalDirectoryFiles(
   if (grouped.size === 0) {
     return {
       ok: false,
-      error: `已扫描 ${files.length} 个文件，但未检测到常见 AI 模型权重（.gguf/.safetensors/.onnx/.pt/.bin）或大型缓存文件。`,
+      error: `已扫描 ${files.length} 个文件，但未检测到常见 AI 模型权重（.gguf/.safetensors/.onnx/.pt/.bin）、Harness 目录（.claude/.codex/.gemini/promptfoo）或 AI 项目目录（.venv/checkpoints/vector_db）。`,
     };
   }
 
@@ -923,14 +1178,30 @@ export function analyzeLocalDirectoryFiles(
   for (const [groupKey, info] of grouped.entries()) {
     const gb = round1(Math.max(0.05, info.bytes / (1024 ** 3)));
     const daysAgo = Math.max(0, Math.floor((now - info.latestModified) / (1000 * 60 * 60 * 24)));
-    const isCache =
-      groupKey.toLowerCase().includes('cache') || info.ext === '.whl' || info.ext === '.conda';
+    const isSafeClean = info.detectedCategory === 'dev_cache' || info.detectedCategory === 'harnesses';
+    const breakdown: ProjectSubStorage[] = Array.from(info.subMap.entries())
+      .map(([sub, b]) => ({
+        label: `${sub}/`,
+        sizeGB: round1(Math.max(0.05, b / (1024 ** 3))),
+        reclaimable:
+          sub.toLowerCase().includes('checkpoint') ||
+          sub.toLowerCase().includes('log') ||
+          sub.toLowerCase().includes('debug') ||
+          sub.toLowerCase().includes('wandb') ||
+          sub.toLowerCase().includes('session'),
+      }))
+      .sort((a, b) => b.sizeGB - a.sizeGB)
+      .slice(0, 5);
 
     resources.push({
       id: `local-dir-${idx++}`,
-      name: `${groupKey} (${info.fileCount} 个文件)`,
-      provider: info.ext.replace('.', '').toUpperCase() || 'LOCAL',
-      category: isCache ? 'dev_cache' : 'models',
+      name:
+        info.detectedCategory === 'ai_projects'
+          ? `AI 项目文件夹：${groupKey} (${info.fileCount} 个文件)`
+          : `${groupKey} (${info.fileCount} 个文件)`,
+      provider: info.detectedHarness || info.ext.replace('.', '').toUpperCase() || 'LOCAL',
+      harnessName: info.detectedHarness,
+      category: info.detectedCategory,
       status: 'idle',
       diskGB: gb,
       vramGB: 0,
@@ -940,10 +1211,11 @@ export function analyzeLocalDirectoryFiles(
       drive: 'C',
       path: `C:\\LocalScan\\${info.samplePath}`,
       lastUsedDaysAgo: daysAgo,
-      reclaimableGB: isCache || daysAgo >= 30 ? gb : round1(gb * 0.3),
-      safety: isCache ? 'safe' : 'caution',
-      description: `浏览器本地目录直扫检测结果：共 ${info.fileCount} 个相关文件，最后修改于 ${daysAgo} 天前。`,
-      recommendedAction: isCache ? 'clean_files' : 'migrate_drive',
+      reclaimableGB: isSafeClean || daysAgo >= 30 ? gb : round1(gb * 0.45),
+      safety: isSafeClean ? 'safe' : 'caution',
+      projectSubBreakdown: breakdown.length > 0 ? breakdown : undefined,
+      description: `浏览器本地目录直扫检测结果：识别为「${CATEGORY_META[info.detectedCategory].label}」，共 ${info.fileCount} 个相关文件，最后修改于 ${daysAgo} 天前。`,
+      recommendedAction: isSafeClean ? 'clean_files' : 'migrate_drive',
     });
   }
 
@@ -954,7 +1226,7 @@ export function analyzeLocalDirectoryFiles(
     scannedFilesCount: files.length,
     snapshot: {
       id: `browser-dir-${Date.now()}`,
-      label: `本地目录直扫 (${resources.length} 项AI内容)`,
+      label: `本地目录直扫 (${resources.length} 项AI/Harness内容)`,
       hardware: {
         hostname: 'WIN11-BROWSER-SCAN',
         osVersion: 'Windows 11 (浏览器本地目录扫描)',
@@ -1008,13 +1280,22 @@ export function buildMarkdownReport(
         `| ${c.label} | ${c.itemCount} | ${formatGB(c.diskGB)} | ${formatGB(c.vramGB)} | ${formatGB(c.ramGB)} | ${formatGB(c.reclaimableGB)} |`
     ),
     ``,
-    `## 三、已生成的管理操作队列 (${actions.length} 项)`,
+    `## 三、多 Harness 与 AI 项目工作区汇总`,
+    ``,
+    `| Harness / 工作区 | 项数 | 磁盘占用 | 显存占用 | 内存占用 | 可清理空间 |`,
+    `| :--- | ---: | ---: | ---: | ---: | ---: |`,
+    ...summary.byHarness.map(
+      (h) =>
+        `| ${h.harnessName} | ${h.itemCount} | ${formatGB(h.diskGB)} | ${formatGB(h.vramGB)} | ${formatGB(h.ramGB)} | ${formatGB(h.reclaimableGB)} |`
+    ),
+    ``,
+    `## 四、已生成的管理操作队列 (${actions.length} 项)`,
     ``,
     ...(actions.length > 0
       ? actions.map((a, i) => `${i + 1}. **${a.resourceName}** (\`${a.actionType}\`)\n   \`${a.command}\``)
       : ['暂未添加单条资源清理/结束操作。']),
     ``,
-    `## 四、推荐系统配置参数`,
+    `## 五、推荐系统配置参数`,
     ``,
     `- WSL2 内存上限: **${config.wslMaxRamGB} GB** (autoMemoryReclaim=gradual)`,
     `- Ollama 自动卸载时长: **${config.ollamaKeepAliveMin} 分钟**`,
@@ -1038,6 +1319,13 @@ export function buildHtmlReport(
     .map(
       (c) =>
         `<tr><td>${esc(c.label)}</td><td class="num">${c.itemCount}</td><td class="num">${formatGB(c.diskGB)}</td><td class="num">${formatGB(c.vramGB)}</td><td class="num">${formatGB(c.ramGB)}</td><td class="num">${formatGB(c.reclaimableGB)}</td></tr>`
+    )
+    .join('');
+
+  const harnessRows = summary.byHarness
+    .map(
+      (h) =>
+        `<tr><td>${esc(h.harnessName)}</td><td class="num">${h.itemCount}</td><td class="num">${formatGB(h.diskGB)}</td><td class="num">${formatGB(h.vramGB)}</td><td class="num">${formatGB(h.ramGB)}</td><td class="num">${formatGB(h.reclaimableGB)}</td></tr>`
     )
     .join('');
 
@@ -1075,6 +1363,11 @@ export function buildHtmlReport(
   <table>
     <thead><tr><th>分类</th><th class="num">数量</th><th class="num">磁盘</th><th class="num">显存</th><th class="num">内存</th><th class="num">可清理</th></tr></thead>
     <tbody>${rows}</tbody>
+  </table>
+  <h2>多 Harness 与 AI 项目工作区汇总</h2>
+  <table>
+    <thead><tr><th>Harness / 工作区</th><th class="num">数量</th><th class="num">磁盘</th><th class="num">显存</th><th class="num">内存</th><th class="num">可清理</th></tr></thead>
+    <tbody>${harnessRows}</tbody>
   </table>
   <h2>可执行 Windows 11 PowerShell 优化脚本</h2>
   <pre>${script}</pre>

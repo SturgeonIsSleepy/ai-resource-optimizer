@@ -133,10 +133,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              方式一：在 Windows 11 本机运行 PowerShell 采集器（完整硬件 + 显存 + 目录）
+              方式一：在 Windows 11 本机运行多 Harness 与 AI 项目扫描器 (WinAI-Scan.ps1)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              下载 WinAI-Scan.ps1 在本机 PowerShell 中执行，自动调用 nvidia-smi、进程列表与默认模型目录，生成 winai-snapshot.json 后导入。
+              自动扫描 GPU 显存、多 Harness 目录（Claude Code / Codex / Gemini CLI / Cline / Roo Code / Promptfoo / Ollama / LM Studio）以及本地 AI 项目目录（.venv / checkpoints / vector_db）。支持通过 <span className="font-mono">-ProjectRoots</span> 指定自定义项目根目录。
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -204,7 +204,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              目录直扫完全在本地浏览器完成，不上传任何文件内容，自动识别 .gguf / .safetensors / .onnx / .pt / .whl 体积与闲置天数。
+              目录直扫完全在本地浏览器完成，支持直接选择 .claude / .codex / .gemini Harness 目录或本地 AI 项目文件夹，自动拆解 .venv、checkpoints、向量库与模型权重占用。
             </p>
           </div>
 
@@ -286,16 +286,16 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         </div>
       </section>
 
-      {/* Windows 11 EXE Installer + One-Click Uninstaller Info */}
+      {/* Windows 11 One-Click Overwrite EXE Installer + GitHub Release Info */}
       <section className="bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-3">
         <div className="flex items-center gap-2">
           <Package className="w-4 h-4 text-[#0067C0] dark:text-[#4CC2FF]" />
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Windows 11 EXE 安装包与一键卸载程序构建说明
+            Windows 11 一键安装（支持覆盖升级）与 GitHub Release 自动发布
           </h2>
         </div>
         <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-          本项目源码已内置完整的 Electron + NSIS Windows 11 桌面端打包配置（<span className="font-mono">electron/main.cjs</span>、<span className="font-mono">electron-builder.yml</span>、<span className="font-mono">build/installer.nsh</span>）与 GitHub Actions 自动构建工作流。在 Windows 11 上运行 <span className="font-mono">scripts\build-win11-exe.bat</span> 或推送至 GitHub 仓库后，将自动产出安装程序 <span className="font-mono">智析Win11-Setup-1.0.0.exe</span>，安装完成后会自动在安装目录及开始菜单生成 <span className="font-mono">Uninstall 智析Win11.exe</span> 一键卸载程序（支持完整清理注册表、快捷方式与本地缓存）。
+          项目已配置全自动 GitHub Actions 发布流水线（<span className="font-mono">.github/workflows/build-windows-exe.yml</span>）与 NSIS 一键覆盖安装脚本（<span className="font-mono">electron-builder.yml</span>、<span className="font-mono">build/installer.nsh</span>）。同步推送代码至 GitHub 后会自动编译并将一键安装程序 <span className="font-mono">WinAI-Lens-Setup-1.0.0.exe</span> 发布至仓库的 <strong>GitHub Releases</strong>：再次运行新版本安装包会自动关闭旧进程并无损覆盖升级；安装后会在安装目录和开始菜单自动生成 <span className="font-mono">Uninstall 智析Win11.exe</span> 一键卸载程序。
         </p>
       </section>
     </div>

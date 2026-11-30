@@ -42,6 +42,7 @@ export default function App() {
 
   const [filter, setFilter] = useState<ResourceFilterState>({
     category: 'all',
+    harness: 'all',
     search: '',
     onlyActiveOrStartup: false,
     sortBy: 'diskGB',
@@ -72,10 +73,18 @@ export default function App() {
     [snapshot, appliedActions, config]
   );
 
-  const handleNavigate = (section: NavSection, categoryFilter?: ResourceCategory | 'all') => {
+  const handleNavigate = (
+    section: NavSection,
+    categoryFilter?: ResourceCategory | 'all',
+    harnessFilter?: string | 'all'
+  ) => {
     setActiveSection(section);
-    if (categoryFilter) {
-      setFilter((prev) => ({ ...prev, category: categoryFilter }));
+    if (categoryFilter !== undefined || harnessFilter !== undefined) {
+      setFilter((prev) => ({
+        ...prev,
+        category: categoryFilter ?? 'all',
+        harness: harnessFilter ?? 'all',
+      }));
     }
   };
 
@@ -158,6 +167,7 @@ export default function App() {
     setAppliedActions([]);
     setFilter({
       category: 'all',
+      harness: 'all',
       search: '',
       onlyActiveOrStartup: false,
       sortBy: 'diskGB',

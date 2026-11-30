@@ -262,6 +262,55 @@ export const ReportView: React.FC<ReportViewProps> = ({
         </div>
       </section>
 
+      {/* Multi-Harness & AI Project Workspace Breakdown Table */}
+      {summary.byHarness.length > 0 && (
+        <section className="bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              多 Harness 与 AI 项目工作区占用汇总
+            </h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#131720] text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 px-6 font-medium">Harness / 工作区</th>
+                  <th className="py-2.5 px-4 text-right font-medium">检测项数</th>
+                  <th className="py-2.5 px-4 text-right font-medium">当前磁盘</th>
+                  <th className="py-2.5 px-4 text-right font-medium">当前显存</th>
+                  <th className="py-2.5 px-4 text-right font-medium">当前内存</th>
+                  <th className="py-2.5 px-6 text-right font-medium">可释放空间</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {summary.byHarness.map((h) => (
+                  <tr key={h.harnessName}>
+                    <td className="py-3 px-6 font-medium text-slate-900 dark:text-slate-100">
+                      {h.harnessName}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                      {h.itemCount}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {formatGB(h.diskGB)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      {formatGB(h.vramGB)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      {formatGB(h.ramGB)}
+                    </td>
+                    <td className="py-3 px-6 text-right font-mono tabular-nums font-medium text-[#0067C0] dark:text-[#4CC2FF]">
+                      {formatGB(h.reclaimableGB)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Executable PowerShell Script Section */}
       <section className="bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

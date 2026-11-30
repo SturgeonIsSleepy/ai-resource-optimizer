@@ -1,8 +1,10 @@
 export type ResourceCategory =
   | 'models'
+  | 'harnesses'
+  | 'ai_projects'
   | 'processes'
-  | 'system_ai'
   | 'dev_cache'
+  | 'system_ai'
   | 'desktop_apps';
 
 export type ResourceStatus =
@@ -23,10 +25,17 @@ export type ActionType =
   | 'migrate_drive'
   | 'disable_startup';
 
+export interface ProjectSubStorage {
+  label: string;
+  sizeGB: number;
+  reclaimable?: boolean;
+}
+
 export interface AiResourceItem {
   id: string;
   name: string;
   provider: string;
+  harnessName?: string;
   category: ResourceCategory;
   status: ResourceStatus;
   diskGB: number;
@@ -42,6 +51,7 @@ export interface AiResourceItem {
   reclaimableGB: number;
   safety: SafetyLevel;
   duplicateOf?: string;
+  projectSubBreakdown?: ProjectSubStorage[];
   description: string;
   recommendedAction?: ActionType;
 }
@@ -121,6 +131,15 @@ export interface CategorySummary {
   color: string;
 }
 
+export interface HarnessSummary {
+  harnessName: string;
+  itemCount: number;
+  diskGB: number;
+  vramGB: number;
+  ramGB: number;
+  reclaimableGB: number;
+}
+
 export interface SystemSummary {
   initialDiskGB: number;
   currentDiskGB: number;
@@ -140,13 +159,17 @@ export interface SystemSummary {
   runningProcessCount: number;
   startupEnabledCount: number;
   duplicateModelCount: number;
+  harnessCount: number;
+  aiProjectDiskGB: number;
   byCategory: CategorySummary[];
+  byHarness: HarnessSummary[];
 }
 
 export type SortField = 'diskGB' | 'vramGB' | 'ramGB' | 'lastUsedDaysAgo';
 
 export interface ResourceFilterState {
   category: ResourceCategory | 'all';
+  harness: string | 'all';
   search: string;
   onlyActiveOrStartup: boolean;
   sortBy: SortField;
